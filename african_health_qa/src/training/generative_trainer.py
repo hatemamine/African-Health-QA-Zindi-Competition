@@ -123,6 +123,7 @@ class DAPTTrainer:
                 learning_rate=t["learning_rate"],
                 warmup_steps=ws,
                 weight_decay=t["weight_decay"],
+                optim=t.get("optim", "adafactor"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=t["fp16"] and torch.cuda.is_available() and not t["bf16"],
                 save_strategy="epoch",
@@ -130,7 +131,9 @@ class DAPTTrainer:
                 report_to="none",
                 predict_with_generate=False,
                 dataloader_num_workers=0,
+                dataloader_pin_memory=False,
                 remove_unused_columns=False,
+                gradient_checkpointing=True,
             )
             collator = DataCollatorForSeq2Seq(
                 tokenizer=self.tokenizer,
@@ -155,12 +158,14 @@ class DAPTTrainer:
                 learning_rate=t["learning_rate"],
                 warmup_steps=ws,
                 weight_decay=t["weight_decay"],
+                optim=t.get("optim", "adamw_bnb_8bit"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
                 save_strategy="epoch",
                 logging_steps=100,
                 report_to="none",
                 dataloader_num_workers=0,
+                dataloader_pin_memory=False,
                 remove_unused_columns=False,
                 gradient_checkpointing=True,
             )
@@ -171,6 +176,7 @@ class DAPTTrainer:
                 **_processing_class_kwarg(self.tokenizer),
             )
 
+        torch.cuda.empty_cache()
         logger.info("Starting Stage 1 DAPT training …")
         self._trainer.train()
         logger.info("Stage 1 DAPT training complete.")
@@ -225,6 +231,7 @@ class QAGenerativeTrainer:
                 warmup_steps=ws,
                 weight_decay=t["weight_decay"],
                 label_smoothing_factor=t.get("label_smoothing_factor", 0.0),
+                optim=t.get("optim", "adafactor"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
                 evaluation_strategy="epoch",
@@ -237,7 +244,9 @@ class QAGenerativeTrainer:
                 logging_steps=50,
                 report_to="none",
                 dataloader_num_workers=0,
+                dataloader_pin_memory=False,
                 remove_unused_columns=False,
+                gradient_checkpointing=True,
             )
             collator = DataCollatorForSeq2Seq(
                 tokenizer=self.tokenizer,
@@ -264,6 +273,7 @@ class QAGenerativeTrainer:
                 learning_rate=t["learning_rate"],
                 warmup_steps=ws,
                 weight_decay=t["weight_decay"],
+                optim=t.get("optim", "adamw_bnb_8bit"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
                 evaluation_strategy="epoch",
@@ -274,6 +284,7 @@ class QAGenerativeTrainer:
                 logging_steps=50,
                 report_to="none",
                 dataloader_num_workers=0,
+                dataloader_pin_memory=False,
                 remove_unused_columns=False,
                 gradient_checkpointing=True,
             )
@@ -285,6 +296,7 @@ class QAGenerativeTrainer:
                 **_processing_class_kwarg(self.tokenizer),
             )
 
+        torch.cuda.empty_cache()
         logger.info("Starting Stage 2 QA fine-tuning …")
         self._trainer.train()
         logger.info("Stage 2 QA fine-tuning complete.")

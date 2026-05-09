@@ -38,23 +38,25 @@ CONFIGS: dict[str, dict] = {
         # ── Training hyperparameters ────────────────────────────────────────────
         "stage1_train": {
             "num_epochs": 3,
-            "batch_size": 8,
-            "gradient_accumulation_steps": 4,   # effective batch = 32
+            "batch_size": 4,
+            "gradient_accumulation_steps": 8,   # effective batch = 32
             "learning_rate": 5e-4,
             "warmup_ratio": 0.05,
             "weight_decay": 0.01,
             "bf16": True,
             "fp16": False,
+            "optim": "adafactor",
             "predict_with_generate": False,     # Stage 1 = MLM, no generation eval
         },
         "stage2_train": {
             "num_epochs": 5,
-            "batch_size": 8,
-            "gradient_accumulation_steps": 2,   # effective batch = 16
+            "batch_size": 4,
+            "gradient_accumulation_steps": 4,   # effective batch = 16
             "learning_rate": 3e-4,
             "warmup_ratio": 0.06,
             "weight_decay": 0.01,
             "label_smoothing_factor": 0.1,
+            "optim": "adafactor",
             "bf16": True,
             "fp16": False,
             "predict_with_generate": True,
@@ -112,23 +114,25 @@ CONFIGS: dict[str, dict] = {
         # ── Training hyperparameters ────────────────────────────────────────────
         "stage1_train": {
             "num_epochs": 2,
-            "batch_size": 2,
-            "gradient_accumulation_steps": 16,  # effective batch = 32
+            "batch_size": 1,
+            "gradient_accumulation_steps": 32,  # effective batch = 32
             "learning_rate": 2e-4,
             "warmup_ratio": 0.03,
             "weight_decay": 0.01,
             "bf16": True,
             "fp16": False,
+            "optim": "adamw_bnb_8bit",
             "predict_with_generate": False,
         },
         "stage2_train": {
             "num_epochs": 3,
-            "batch_size": 2,
-            "gradient_accumulation_steps": 8,   # effective batch = 16
+            "batch_size": 1,
+            "gradient_accumulation_steps": 16,  # effective batch = 16
             "learning_rate": 1e-4,
             "warmup_ratio": 0.06,
             "weight_decay": 0.01,
             "label_smoothing_factor": 0.0,      # TRL SFTTrainer handles this
+            "optim": "adamw_bnb_8bit",
             "bf16": True,
             "fp16": False,
             "predict_with_generate": False,     # generation done separately
