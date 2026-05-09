@@ -1,0 +1,76 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Multilingual African Health QA — Configuration
+# Base model: Davlan/afro-xlmr-base  (open-source AfroXLMR)
+# Task:       Multiple-choice QA (4 options → single correct answer)
+# Method:     Self-Active-Learning fine-tuning inspired by AfroLM (arXiv 2211.03263)
+# ─────────────────────────────────────────────────────────────────────────────
+
+model:
+  # Open-source alternatives ranked by African-language coverage:
+  #   1. Davlan/afro-xlmr-large  – XLM-R + MAFT, best accuracy
+  #   2. Davlan/afro-xlmr-base   – lighter, fast iteration  ← default
+  #   3. castorini/afriberta_large – trained from scratch on 11 langs
+  #   4. lelapa/InkubaLM-0.4B    – generative, for open-ended QA
+  name: "Davlan/afro-xlmr-base"
+  max_length: 256           # max tokens per (question + choice) pair
+  num_choices: 4            # A / B / C / D
+  dropout: 0.1
+
+data:
+  train_path: "data/raw/Train.csv"
+  test_path:  "data/raw/Test.csv"
+  processed_dir: "data/processed"
+  # Expected CSV columns:
+  #   id, question, A, B, C, D, answer (train only), language
+  question_col: "question"
+  choice_cols:  ["A", "B", "C", "D"]
+  answer_col:   "answer"
+  language_col: "language"
+  id_col:       "ID"
+
+training:
+  output_dir: "outputs/checkpoints"
+  seed: 42
+  num_epochs: 10            # per active-learning round
+  batch_size: 16
+  gradient_accumulation_steps: 2
+  learning_rate: 2.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.06
+  max_grad_norm: 1.0
+  fp16: true                # set false if no GPU / Ampere+
+  evaluation_strategy: "epoch"
+  save_strategy: "epoch"
+  load_best_model_at_end: true
+  metric_for_best_model: "accuracy"
+
+active_learning:
+  enabled: true
+  num_rounds: 3             # mirrors AfroLM's 3 AL rounds
+  # k% initial labelled split (AfroLM used 80 / 20)
+  initial_train_ratio: 0.80
+  # samples selected per AL round (per language)
+  samples_per_round: 50
+  # uncertainty strategy: "entropy" | "least_confidence" | "margin"
+  strategy: "entropy"
+  # data-augmentation: generate paraphrases via MLM masking (AfroLM Algorithm 1)
+  augmentation:
+    enabled: true
+    mask_ratio: 0.15        # proportion of tokens to iteratively mask
+    augment_factor: 1       # new sentences generated per original sentence
+
+languages:
+  # Subset used by InkubaLM / competition (extend as needed)
+  - hau    # Hausa
+  - swa    # Swahili
+  - yor    # Yorùbá
+  - zul    # isiZulu
+  - xho    # isiXhosa
+  # Additional AfroLM languages (activate if competition includes them)
+  # - amh  # Amharic
+  # - ibo  # Igbo
+  # - pcm  # Naija / Nigerian Pidgin
+
+logging:
+  report_to: "none"         # "wandb" | "tensorboard" | "none"
+  logging_steps: 50
