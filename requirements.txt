@@ -1,13 +1,26 @@
+# Core ML
 torch>=2.0.0
 transformers>=4.40.0
+peft>=0.10.0
 datasets>=2.18.0
 accelerate>=0.28.0
+bitsandbytes>=0.43.0      # QLoRA for aya-expanse-8b
+trl>=0.8.6                # SFTTrainer (optional path for causal LM)
 sentencepiece>=0.2.0
-scikit-learn>=1.4.0
-numpy>=1.26.0
-pandas>=2.2.0
-pyyaml>=6.0.1
-tqdm>=4.66.0
+
+# Evaluation
 evaluate>=0.4.1
 rouge-score>=0.1.2
+bert-score>=0.3.13
+sacrebleu>=2.4.0          # chrF++
+
+# Data
+pandas>=2.2.0
+numpy>=1.26.0
 scipy>=1.12.0
+scikit-learn>=1.4.0
+
+# Utilities
+pyyaml>=6.0.1
+tqdm>=4.66.0
+matplotlib>=3.8.0         # diagnostic plots in notebook

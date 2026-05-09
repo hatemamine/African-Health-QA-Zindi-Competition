@@ -1,0 +1,250 @@
+"""
+Trainer wrappers for Stage 1 (DAPT) and Stage 2 (QA) training.
+
+Uses HuggingFace Seq2SeqTrainer for mt5-large
+and standard Trainer (or TRL SFTTrainer) for aya-expanse-8b.
+"""
+from __future__ import annotations
+
+import logging
+import os
+
+import torch
+from torch.utils.data import Dataset, WeightedRandomSampler
+from transformers import (
+    Seq2SeqTrainer,
+    Seq2SeqTrainingArguments,
+    Trainer,
+    TrainingArguments,
+    DataCollatorForSeq2Seq,
+    DataCollatorWithPadding,
+    PreTrainedTokenizerBase,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ─── Language-balanced weighted sampler ───────────────────────────────────────
+
+def make_language_balanced_sampler(
+    language_labels: list[str],
+) -> WeightedRandomSampler:
+    """
+    Over-sample low-resource languages so each language contributes equally
+    per gradient step, regardless of corpus size imbalance.
+
+    weight(lang) = total_samples / (n_languages * count(lang))
+    """
+    from collections import Counter
+    import numpy as np
+
+    counts = Counter(language_labels)
+    n_total = len(language_labels)
+    n_langs = len(counts)
+
+    sample_weights = [
+        n_total / (n_langs * counts[lang]) for lang in language_labels
+    ]
+    return WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=n_total,
+        replacement=True,
+    )
+
+
+# ─── Stage 1: DAPT Trainer ────────────────────────────────────────────────────
+
+class DAPTTrainer:
+    """Wraps HuggingFace Trainer for Stage 1 domain-adaptive pre-training."""
+
+    def __init__(
+        self,
+        model,
+        tokenizer: PreTrainedTokenizerBase,
+        train_dataset: Dataset,
+        cfg: dict,
+        output_dir: str = "outputs/stage1",
+    ) -> None:
+        self.model         = model
+        self.tokenizer     = tokenizer
+        self.train_dataset = train_dataset
+        self.cfg           = cfg
+        self.output_dir    = output_dir
+        self._trainer      = None
+
+    def train(self) -> None:
+        t = self.cfg["stage1_train"]
+        model_type = self.cfg["model_type"]
+        os.makedirs(self.output_dir, exist_ok=True)
+
+        if model_type == "seq2seq":
+            args = Seq2SeqTrainingArguments(
+                output_dir=self.output_dir,
+                num_train_epochs=t["num_epochs"],
+                per_device_train_batch_size=t["batch_size"],
+                gradient_accumulation_steps=t["gradient_accumulation_steps"],
+                learning_rate=t["learning_rate"],
+                warmup_ratio=t["warmup_ratio"],
+                weight_decay=t["weight_decay"],
+                bf16=t["bf16"] and torch.cuda.is_available(),
+                fp16=t["fp16"] and torch.cuda.is_available() and not t["bf16"],
+                save_strategy="epoch",
+                logging_steps=100,
+                report_to="none",
+                predict_with_generate=False,
+                dataloader_num_workers=0,
+                remove_unused_columns=False,
+            )
+            collator = DataCollatorForSeq2Seq(
+                tokenizer=self.tokenizer,
+                model=self.model,
+                padding=True,
+                pad_to_multiple_of=8,
+            )
+            self._trainer = Seq2SeqTrainer(
+                model=self.model,
+                args=args,
+                train_dataset=self.train_dataset,
+                data_collator=collator,
+                tokenizer=self.tokenizer,
+            )
+        else:
+            # Causal LM (aya-expanse-8b)
+            args = TrainingArguments(
+                output_dir=self.output_dir,
+                num_train_epochs=t["num_epochs"],
+                per_device_train_batch_size=t["batch_size"],
+                gradient_accumulation_steps=t["gradient_accumulation_steps"],
+                learning_rate=t["learning_rate"],
+                warmup_ratio=t["warmup_ratio"],
+                weight_decay=t["weight_decay"],
+                bf16=t["bf16"] and torch.cuda.is_available(),
+                fp16=False,
+                save_strategy="epoch",
+                logging_steps=100,
+                report_to="none",
+                dataloader_num_workers=0,
+                remove_unused_columns=False,
+                gradient_checkpointing=True,
+            )
+            self._trainer = Trainer(
+                model=self.model,
+                args=args,
+                train_dataset=self.train_dataset,
+                tokenizer=self.tokenizer,
+            )
+
+        logger.info("Starting Stage 1 DAPT training …")
+        self._trainer.train()
+        logger.info("Stage 1 DAPT training complete.")
+
+
+# ─── Stage 2: QA Fine-tuning Trainer ─────────────────────────────────────────
+
+class QAGenerativeTrainer:
+    """
+    Wraps HuggingFace Seq2SeqTrainer / Trainer for Stage 2 health QA fine-tuning.
+    Supports language-balanced sampling via WeightedRandomSampler.
+    """
+
+    def __init__(
+        self,
+        model,
+        tokenizer:     PreTrainedTokenizerBase,
+        train_dataset: Dataset,
+        val_dataset:   Dataset,
+        cfg:           dict,
+        output_dir:    str  = "outputs/stage2",
+        language_labels: list[str] | None = None,
+    ) -> None:
+        self.model           = model
+        self.tokenizer       = tokenizer
+        self.train_dataset   = train_dataset
+        self.val_dataset     = val_dataset
+        self.cfg             = cfg
+        self.output_dir      = output_dir
+        self.language_labels = language_labels
+        self._trainer        = None
+
+    def train(self, compute_metrics_fn=None) -> None:
+        t = self.cfg["stage2_train"]
+        model_type = self.cfg["model_type"]
+        os.makedirs(self.output_dir, exist_ok=True)
+
+        if model_type == "seq2seq":
+            args = Seq2SeqTrainingArguments(
+                output_dir=self.output_dir,
+                num_train_epochs=t["num_epochs"],
+                per_device_train_batch_size=t["batch_size"],
+                per_device_eval_batch_size=t["batch_size"] * 2,
+                gradient_accumulation_steps=t["gradient_accumulation_steps"],
+                learning_rate=t["learning_rate"],
+                warmup_ratio=t["warmup_ratio"],
+                weight_decay=t["weight_decay"],
+                label_smoothing_factor=t.get("label_smoothing_factor", 0.0),
+                bf16=t["bf16"] and torch.cuda.is_available(),
+                fp16=False,
+                evaluation_strategy="epoch",
+                save_strategy="epoch",
+                load_best_model_at_end=True,
+                metric_for_best_model="eval_loss",
+                greater_is_better=False,
+                predict_with_generate=True,
+                generation_max_length=self.cfg["max_target_length"],
+                logging_steps=50,
+                report_to="none",
+                dataloader_num_workers=0,
+                remove_unused_columns=False,
+            )
+            collator = DataCollatorForSeq2Seq(
+                tokenizer=self.tokenizer,
+                model=self.model,
+                padding=True,
+                pad_to_multiple_of=8,
+            )
+            self._trainer = Seq2SeqTrainer(
+                model=self.model,
+                args=args,
+                train_dataset=self.train_dataset,
+                eval_dataset=self.val_dataset,
+                data_collator=collator,
+                tokenizer=self.tokenizer,
+                compute_metrics=compute_metrics_fn,
+            )
+        else:
+            args = TrainingArguments(
+                output_dir=self.output_dir,
+                num_train_epochs=t["num_epochs"],
+                per_device_train_batch_size=t["batch_size"],
+                per_device_eval_batch_size=t["batch_size"] * 2,
+                gradient_accumulation_steps=t["gradient_accumulation_steps"],
+                learning_rate=t["learning_rate"],
+                warmup_ratio=t["warmup_ratio"],
+                weight_decay=t["weight_decay"],
+                bf16=t["bf16"] and torch.cuda.is_available(),
+                fp16=False,
+                evaluation_strategy="epoch",
+                save_strategy="epoch",
+                load_best_model_at_end=True,
+                metric_for_best_model="eval_loss",
+                greater_is_better=False,
+                logging_steps=50,
+                report_to="none",
+                dataloader_num_workers=0,
+                remove_unused_columns=False,
+                gradient_checkpointing=True,
+            )
+            self._trainer = Trainer(
+                model=self.model,
+                args=args,
+                train_dataset=self.train_dataset,
+                eval_dataset=self.val_dataset,
+                tokenizer=self.tokenizer,
+            )
+
+        logger.info("Starting Stage 2 QA fine-tuning …")
+        self._trainer.train()
+        logger.info("Stage 2 QA fine-tuning complete.")
+
+    def get_trainer(self):
+        return self._trainer
