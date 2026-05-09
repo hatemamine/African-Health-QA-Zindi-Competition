@@ -7,9 +7,11 @@ and standard Trainer (or TRL SFTTrainer) for aya-expanse-8b.
 from __future__ import annotations
 
 import logging
+import math
 import os
 
 import torch
+import transformers
 from torch.utils.data import Dataset, WeightedRandomSampler
 from transformers import (
     Seq2SeqTrainer,
@@ -22,6 +24,35 @@ from transformers import (
 )
 
 logger = logging.getLogger(__name__)
+
+# ── Compatibility helpers ──────────────────────────────────────────────────────
+
+def _transformers_version() -> tuple[int, int]:
+    parts = transformers.__version__.split(".")
+    return int(parts[0]), int(parts[1])
+
+
+def _processing_class_kwarg(tokenizer) -> dict:
+    """
+    transformers ≥ 4.46 renamed the Trainer 'tokenizer' kwarg to
+    'processing_class'.  Returns the correct kwarg dict for either version.
+    """
+    if _transformers_version() >= (4, 46):
+        return {"processing_class": tokenizer}
+    return {"tokenizer": tokenizer}
+
+
+def _warmup_steps(
+    dataset_size: int,
+    batch_size: int,
+    grad_accum: int,
+    num_epochs: int,
+    warmup_ratio: float,
+) -> int:
+    """Convert warmup_ratio → absolute steps to avoid the deprecation warning."""
+    steps_per_epoch = math.ceil(dataset_size / (batch_size * grad_accum))
+    total_steps     = steps_per_epoch * num_epochs
+    return max(1, int(total_steps * warmup_ratio))
 
 
 # ─── Language-balanced weighted sampler ───────────────────────────────────────
@@ -77,6 +108,12 @@ class DAPTTrainer:
         model_type = self.cfg["model_type"]
         os.makedirs(self.output_dir, exist_ok=True)
 
+        ws = _warmup_steps(
+            len(self.train_dataset), t["batch_size"],
+            t["gradient_accumulation_steps"], t["num_epochs"],
+            t["warmup_ratio"],
+        )
+
         if model_type == "seq2seq":
             args = Seq2SeqTrainingArguments(
                 output_dir=self.output_dir,
@@ -84,7 +121,7 @@ class DAPTTrainer:
                 per_device_train_batch_size=t["batch_size"],
                 gradient_accumulation_steps=t["gradient_accumulation_steps"],
                 learning_rate=t["learning_rate"],
-                warmup_ratio=t["warmup_ratio"],
+                warmup_steps=ws,
                 weight_decay=t["weight_decay"],
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=t["fp16"] and torch.cuda.is_available() and not t["bf16"],
@@ -106,7 +143,7 @@ class DAPTTrainer:
                 args=args,
                 train_dataset=self.train_dataset,
                 data_collator=collator,
-                tokenizer=self.tokenizer,
+                **_processing_class_kwarg(self.tokenizer),
             )
         else:
             # Causal LM (aya-expanse-8b)
@@ -116,7 +153,7 @@ class DAPTTrainer:
                 per_device_train_batch_size=t["batch_size"],
                 gradient_accumulation_steps=t["gradient_accumulation_steps"],
                 learning_rate=t["learning_rate"],
-                warmup_ratio=t["warmup_ratio"],
+                warmup_steps=ws,
                 weight_decay=t["weight_decay"],
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
@@ -131,7 +168,7 @@ class DAPTTrainer:
                 model=self.model,
                 args=args,
                 train_dataset=self.train_dataset,
-                tokenizer=self.tokenizer,
+                **_processing_class_kwarg(self.tokenizer),
             )
 
         logger.info("Starting Stage 1 DAPT training …")
@@ -171,6 +208,12 @@ class QAGenerativeTrainer:
         model_type = self.cfg["model_type"]
         os.makedirs(self.output_dir, exist_ok=True)
 
+        ws = _warmup_steps(
+            len(self.train_dataset), t["batch_size"],
+            t["gradient_accumulation_steps"], t["num_epochs"],
+            t["warmup_ratio"],
+        )
+
         if model_type == "seq2seq":
             args = Seq2SeqTrainingArguments(
                 output_dir=self.output_dir,
@@ -179,7 +222,7 @@ class QAGenerativeTrainer:
                 per_device_eval_batch_size=t["batch_size"] * 2,
                 gradient_accumulation_steps=t["gradient_accumulation_steps"],
                 learning_rate=t["learning_rate"],
-                warmup_ratio=t["warmup_ratio"],
+                warmup_steps=ws,
                 weight_decay=t["weight_decay"],
                 label_smoothing_factor=t.get("label_smoothing_factor", 0.0),
                 bf16=t["bf16"] and torch.cuda.is_available(),
@@ -208,8 +251,8 @@ class QAGenerativeTrainer:
                 train_dataset=self.train_dataset,
                 eval_dataset=self.val_dataset,
                 data_collator=collator,
-                tokenizer=self.tokenizer,
                 compute_metrics=compute_metrics_fn,
+                **_processing_class_kwarg(self.tokenizer),
             )
         else:
             args = TrainingArguments(
@@ -219,7 +262,7 @@ class QAGenerativeTrainer:
                 per_device_eval_batch_size=t["batch_size"] * 2,
                 gradient_accumulation_steps=t["gradient_accumulation_steps"],
                 learning_rate=t["learning_rate"],
-                warmup_ratio=t["warmup_ratio"],
+                warmup_steps=ws,
                 weight_decay=t["weight_decay"],
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
@@ -239,7 +282,7 @@ class QAGenerativeTrainer:
                 args=args,
                 train_dataset=self.train_dataset,
                 eval_dataset=self.val_dataset,
-                tokenizer=self.tokenizer,
+                **_processing_class_kwarg(self.tokenizer),
             )
 
         logger.info("Starting Stage 2 QA fine-tuning …")
