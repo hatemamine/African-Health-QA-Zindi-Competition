@@ -42,6 +42,16 @@ def _processing_class_kwarg(tokenizer) -> dict:
     return {"tokenizer": tokenizer}
 
 
+def _eval_strategy_kwarg() -> dict:
+    """
+    transformers ≥ 4.45 renamed 'evaluation_strategy' to 'eval_strategy'.
+    Returns the correct kwarg dict for either version.
+    """
+    if _transformers_version() >= (4, 45):
+        return {"eval_strategy": "epoch"}
+    return {"evaluation_strategy": "epoch"}
+
+
 def _warmup_steps(
     dataset_size: int,
     batch_size: int,
@@ -234,7 +244,7 @@ class QAGenerativeTrainer:
                 optim=t.get("optim", "adafactor"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
-                evaluation_strategy="epoch",
+                **_eval_strategy_kwarg(),
                 save_strategy="epoch",
                 load_best_model_at_end=True,
                 metric_for_best_model="eval_loss",
@@ -276,7 +286,7 @@ class QAGenerativeTrainer:
                 optim=t.get("optim", "adamw_bnb_8bit"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
-                evaluation_strategy="epoch",
+                **_eval_strategy_kwarg(),
                 save_strategy="epoch",
                 load_best_model_at_end=True,
                 metric_for_best_model="eval_loss",
