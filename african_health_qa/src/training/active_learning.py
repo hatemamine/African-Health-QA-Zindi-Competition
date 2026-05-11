@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 def compute_perplexity_seq2seq(
     model:      PreTrainedModel,
     dataset,
-    batch_size: int = 8,
+    batch_size: int = 1,
     device:     str = "cuda",
 ) -> np.ndarray:
     """
@@ -80,7 +80,7 @@ def compute_perplexity_seq2seq(
 def compute_perplexity_causal(
     model:      PreTrainedModel,
     dataset,
-    batch_size: int = 4,
+    batch_size: int = 1,
     device:     str = "cuda",
 ) -> np.ndarray:
     """Per-sample perplexity for a causal LM (aya-expanse-8b)."""
@@ -313,7 +313,7 @@ class GenerativeActiveLearner:
             held_ds = self.build_dataset(self.held_df, is_test=False)
             ppl     = score_uncertainty(
                 self.model, held_ds, self.model_type,
-                self.device, batch_size=8,
+                self.device, batch_size=1,
             )
 
             # ── Step 3: stratified selection (top-k per language) ──────────────
