@@ -255,11 +255,18 @@ class GenerativeActiveLearner:
         self.device             = cfg.get("device", "cuda")
         self.history: list[dict] = []
 
-        # Initial 80/20 split (stratified by language)
-        self.labelled_df = train_df.groupby(language_col, group_keys=False).apply(
-            lambda g: g.sample(frac=0.80, random_state=42)
-        ).reset_index(drop=True)
-        self.held_df = train_df.drop(self.labelled_df.index).reset_index(drop=True)
+        # Initial 80/20 split (stratified by language).
+        # Explicit loop avoids pandas 2.x groupby().apply() silently moving the
+        # language column into the index (then losing it on reset_index(drop=True)),
+        # and also fixes the held_df being the wrong rows when index was reset.
+        labelled_parts: list[pd.DataFrame] = []
+        held_parts:     list[pd.DataFrame] = []
+        for _, grp in train_df.groupby(language_col):
+            sampled_idx = grp.sample(frac=0.80, random_state=42).index
+            labelled_parts.append(grp.loc[sampled_idx])
+            held_parts.append(grp.drop(sampled_idx))
+        self.labelled_df = pd.concat(labelled_parts, ignore_index=True)
+        self.held_df     = pd.concat(held_parts,     ignore_index=True)
 
     def run(self) -> PreTrainedModel:
         """Execute all active-learning rounds. Returns the best model."""
