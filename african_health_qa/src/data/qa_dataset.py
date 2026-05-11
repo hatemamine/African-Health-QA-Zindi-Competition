@@ -22,7 +22,8 @@ LANG_INSTRUCTION = {
 
 
 def format_seq2seq(question: str, language: str) -> str:
-    lang_key = language.lower().strip()
+    # language may be a full subset tag like "akan_gh" — match on prefix
+    lang_key = language.lower().strip().split("_")[0]
     prefix = LANG_INSTRUCTION.get(lang_key, f"Answer this health question in {language}")
     return f"{prefix}: {question}"
 
@@ -35,7 +36,7 @@ def format_causal(
     is_test: bool = False,
 ) -> str:
     """Return a chat-template formatted string for causal LM training/inference."""
-    lang_key = language.lower().strip()
+    lang_key = language.lower().strip().split("_")[0]
     instruction = LANG_INSTRUCTION.get(lang_key, f"Answer this health question in {language}")
 
     messages = [{"role": "user", "content": f"{instruction}:\n{question}"}]
