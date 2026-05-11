@@ -51,11 +51,12 @@ CONFIGS: dict[str, dict] = {
         "stage2_train": {
             "num_epochs": 5,
             "batch_size": 4,
+            "eval_batch_size": 1,
             "gradient_accumulation_steps": 4,   # effective batch = 16
             "learning_rate": 3e-4,
             "warmup_ratio": 0.06,
             "weight_decay": 0.01,
-            "label_smoothing_factor": 0.1,
+            "label_smoothing_factor": 0.0,
             "optim": "adafactor",
             "bf16": True,
             "fp16": False,
@@ -127,6 +128,7 @@ CONFIGS: dict[str, dict] = {
         "stage2_train": {
             "num_epochs": 3,
             "batch_size": 1,
+            "eval_batch_size": 1,
             "gradient_accumulation_steps": 16,  # effective batch = 16
             "learning_rate": 1e-4,
             "warmup_ratio": 0.06,
