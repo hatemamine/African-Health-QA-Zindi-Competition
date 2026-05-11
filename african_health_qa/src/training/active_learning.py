@@ -34,44 +34,34 @@ logger = logging.getLogger(__name__)
 def compute_perplexity_seq2seq(
     model:      PreTrainedModel,
     dataset,
-    batch_size: int = 1,
+    batch_size: int = 1,   # ignored – always 1 to avoid vocab-size OOM
     device:     str = "cuda",
 ) -> np.ndarray:
     """
     Per-sample perplexity for a seq2seq model.
-    perplexity(i) = exp( CE_loss(i) ) where loss is averaged over answer tokens.
+    Uses the model's own cross-entropy loss (out.loss) with batch_size=1
+    to avoid materialising the full (1 × seq_len × vocab_size) logit tensor
+    in Python-level operations.
     """
     model.eval()
-    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
+    loader = DataLoader(dataset, batch_size=1, shuffle=False)
     all_ppl = []
 
     for batch in loader:
-        input_ids  = batch["input_ids"].to(device)
-        attn_mask  = batch["attention_mask"].to(device)
-        labels     = batch["labels"].to(device)
+        input_ids = batch["input_ids"].to(device)
+        attn_mask = batch["attention_mask"].to(device)
+        labels    = batch["labels"].to(device)
 
         out = model(
             input_ids=input_ids,
             attention_mask=attn_mask,
             labels=labels,
         )
-        # out.loss is the mean over non-(-100) tokens in the batch
-        # We need per-sample loss → compute manually
-        logits = out.logits                          # (B, L, V)
-        shift_labels = labels[:, 1:].contiguous()   # decoder labels shifted
-        shift_logits = logits[:, :-1, :].contiguous()
-
-        loss_fn = torch.nn.CrossEntropyLoss(reduction="none", ignore_index=-100)
-        token_losses = loss_fn(
-            shift_logits.view(-1, shift_logits.size(-1)),
-            shift_labels.view(-1),
-        ).view(shift_labels.size())                 # (B, L-1)
-
-        # Average over non-masked tokens per sample
-        valid_mask = (shift_labels != -100).float()
-        sample_loss = (token_losses * valid_mask).sum(-1) / valid_mask.sum(-1).clamp(min=1)
-        ppl = torch.exp(sample_loss).cpu().numpy()
-        all_ppl.extend(ppl.tolist())
+        # out.loss = mean CE over non-(-100) tokens; batch_size=1 → per-sample loss
+        ppl = torch.exp(out.loss).item()
+        all_ppl.append(ppl)
+        del out
+        torch.cuda.empty_cache()
 
     return np.array(all_ppl)
 
@@ -80,12 +70,12 @@ def compute_perplexity_seq2seq(
 def compute_perplexity_causal(
     model:      PreTrainedModel,
     dataset,
-    batch_size: int = 1,
+    batch_size: int = 1,   # ignored – always 1
     device:     str = "cuda",
 ) -> np.ndarray:
     """Per-sample perplexity for a causal LM (aya-expanse-8b)."""
     model.eval()
-    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
+    loader = DataLoader(dataset, batch_size=1, shuffle=False)
     all_ppl = []
 
     for batch in loader:
@@ -93,22 +83,11 @@ def compute_perplexity_causal(
         attn_mask = batch["attention_mask"].to(device)
         labels    = batch["labels"].to(device)
 
-        out    = model(input_ids=input_ids, attention_mask=attn_mask, labels=labels)
-        logits = out.logits                          # (B, L, V)
-
-        shift_logits = logits[:, :-1, :].contiguous()
-        shift_labels = labels[:, 1:].contiguous()
-
-        loss_fn = torch.nn.CrossEntropyLoss(reduction="none", ignore_index=-100)
-        token_losses = loss_fn(
-            shift_logits.view(-1, shift_logits.size(-1)),
-            shift_labels.view(-1),
-        ).view(shift_labels.size())
-
-        valid_mask  = (shift_labels != -100).float()
-        sample_loss = (token_losses * valid_mask).sum(-1) / valid_mask.sum(-1).clamp(min=1)
-        ppl = torch.exp(sample_loss).cpu().numpy()
-        all_ppl.extend(ppl.tolist())
+        out = model(input_ids=input_ids, attention_mask=attn_mask, labels=labels)
+        ppl = torch.exp(out.loss).item()
+        all_ppl.append(ppl)
+        del out
+        torch.cuda.empty_cache()
 
     return np.array(all_ppl)
 
