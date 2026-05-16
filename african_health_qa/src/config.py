@@ -46,6 +46,7 @@ CONFIGS: dict[str, dict] = {
             "bf16": True,
             "fp16": False,
             "optim": "adafactor",
+            "save_steps": 500,
             "predict_with_generate": False,     # Stage 1 = MLM, no generation eval
         },
         "stage2_train": {
@@ -58,6 +59,7 @@ CONFIGS: dict[str, dict] = {
             "weight_decay": 0.01,
             "label_smoothing_factor": 0.0,
             "optim": "adafactor",
+            "save_steps": 200,
             "bf16": True,
             "fp16": False,
             "predict_with_generate": True,
@@ -123,6 +125,7 @@ CONFIGS: dict[str, dict] = {
             "bf16": True,
             "fp16": False,
             "optim": "adamw_bnb_8bit",
+            "save_steps": 500,
             "predict_with_generate": False,
         },
         "stage2_train": {
@@ -135,6 +138,7 @@ CONFIGS: dict[str, dict] = {
             "weight_decay": 0.01,
             "label_smoothing_factor": 0.0,      # TRL SFTTrainer handles this
             "optim": "adamw_bnb_8bit",
+            "save_steps": 200,
             "bf16": True,
             "fp16": False,
             "predict_with_generate": False,     # generation done separately

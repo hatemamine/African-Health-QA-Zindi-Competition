@@ -6,6 +6,7 @@ and standard Trainer (or TRL SFTTrainer) for aya-expanse-8b.
 """
 from __future__ import annotations
 
+import glob
 import logging
 import math
 import os
@@ -63,6 +64,20 @@ def _warmup_steps(
     steps_per_epoch = math.ceil(dataset_size / (batch_size * grad_accum))
     total_steps     = steps_per_epoch * num_epochs
     return max(1, int(total_steps * warmup_ratio))
+
+
+# ─── Checkpoint helpers ───────────────────────────────────────────────────────
+
+def _latest_checkpoint(output_dir: str) -> str | None:
+    """
+    Return the path of the most-recent HuggingFace checkpoint inside
+    output_dir (directories named 'checkpoint-<step>'), or None if none exist.
+    """
+    ckpts = sorted(
+        glob.glob(os.path.join(output_dir, "checkpoint-*")),
+        key=lambda p: int(p.rsplit("-", 1)[-1]),
+    )
+    return ckpts[-1] if ckpts else None
 
 
 # ─── Language-balanced weighted sampler ───────────────────────────────────────
@@ -124,6 +139,8 @@ class DAPTTrainer:
             t["warmup_ratio"],
         )
 
+        save_steps = t.get("save_steps", 500)
+
         if model_type == "seq2seq":
             args = Seq2SeqTrainingArguments(
                 output_dir=self.output_dir,
@@ -136,7 +153,9 @@ class DAPTTrainer:
                 optim=t.get("optim", "adafactor"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=t["fp16"] and torch.cuda.is_available() and not t["bf16"],
-                save_strategy="epoch",
+                save_strategy="steps",
+                save_steps=save_steps,
+                save_total_limit=3,
                 logging_steps=100,
                 report_to="none",
                 predict_with_generate=False,
@@ -171,7 +190,9 @@ class DAPTTrainer:
                 optim=t.get("optim", "adamw_bnb_8bit"),
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
-                save_strategy="epoch",
+                save_strategy="steps",
+                save_steps=save_steps,
+                save_total_limit=3,
                 logging_steps=100,
                 report_to="none",
                 dataloader_num_workers=0,
@@ -186,9 +207,13 @@ class DAPTTrainer:
                 **_processing_class_kwarg(self.tokenizer),
             )
 
+        resume = _latest_checkpoint(self.output_dir)
+        if resume:
+            logger.info("Resuming Stage 1 DAPT from checkpoint: %s", resume)
+        else:
+            logger.info("Starting Stage 1 DAPT training from scratch …")
         torch.cuda.empty_cache()
-        logger.info("Starting Stage 1 DAPT training …")
-        self._trainer.train()
+        self._trainer.train(resume_from_checkpoint=resume)
         logger.info("Stage 1 DAPT training complete.")
 
 
@@ -230,6 +255,8 @@ class QAGenerativeTrainer:
             t["warmup_ratio"],
         )
 
+        save_steps = t.get("save_steps", 200)
+
         if model_type == "seq2seq":
             args = Seq2SeqTrainingArguments(
                 output_dir=self.output_dir,
@@ -245,7 +272,9 @@ class QAGenerativeTrainer:
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
                 **_eval_strategy_kwarg(),
-                save_strategy="epoch",
+                save_strategy="steps",
+                save_steps=save_steps,
+                save_total_limit=3,
                 load_best_model_at_end=True,
                 metric_for_best_model="eval_loss",
                 greater_is_better=False,
@@ -287,7 +316,9 @@ class QAGenerativeTrainer:
                 bf16=t["bf16"] and torch.cuda.is_available(),
                 fp16=False,
                 **_eval_strategy_kwarg(),
-                save_strategy="epoch",
+                save_strategy="steps",
+                save_steps=save_steps,
+                save_total_limit=3,
                 load_best_model_at_end=True,
                 metric_for_best_model="eval_loss",
                 greater_is_better=False,
@@ -306,9 +337,13 @@ class QAGenerativeTrainer:
                 **_processing_class_kwarg(self.tokenizer),
             )
 
+        resume = _latest_checkpoint(self.output_dir)
+        if resume:
+            logger.info("Resuming Stage 2 QA from checkpoint: %s", resume)
+        else:
+            logger.info("Starting Stage 2 QA fine-tuning from scratch …")
         torch.cuda.empty_cache()
-        logger.info("Starting Stage 2 QA fine-tuning …")
-        self._trainer.train()
+        self._trainer.train(resume_from_checkpoint=resume)
         logger.info("Stage 2 QA fine-tuning complete.")
 
     def get_trainer(self):
